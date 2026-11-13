@@ -12,6 +12,10 @@
 左侧栏新增 **生命周期自动化**（英文界面为 **Automations**）入口，打开就是规则管理页：
 建规则、启停、立即运行、看最近运行输出。同一批规则也能由模型用工具读写。
 
+同一页面里的 **「定时任务」tab** 只读汇总 DSH 内置的「自动化任务」（`schedule` 服务：
+`schedule_create` 那一套），两种自动化因此能在一处看全；内置任务的增删改仍在内置页面完成，
+本插件不写它的存储。
+
 ---
 
 ## 1. 触发时机（triggers）
@@ -62,14 +66,21 @@ DSH_AUTOMATION_CONTEXT     一行 JSON（kind/sessionId/tool/source/at）
 
 ## 3. 面板
 
-- 左栏图标 → 主区页面：统计条 + **「规则 / 运行」两个 tab**。
+- 左栏图标 → 主区页面：统计条 + **「规则 / 定时任务 / 运行」三个 tab**。
 - **规则** tab：规则卡片（启停 / 运行 / 编辑 / 删除）；空面板时给三个模板（启动写日志、每天 08:30 探活、会话空闲记录）。
+- **定时任务** tab：只读汇总内置「自动化任务」的定时提醒 —— 标题、频率、下次运行、状态（已开启 / 未运行）、
+  来源会话、上次投递、指令预览；统计条里另有一格「内置定时任务」（任务总数，未运行的也算）。内置 `schedule` 服务未挂载的极简组合
+  显示 `—` 与说明；读取失败单独报错，不会伪装成空列表。
 - **运行** tab：完整运行历史（时间 / 规则 / 触发类型 / 状态 / 耗时），点一行展开输出，展开头部带触发与退出码。
 - tab 选择记在 `localStorage`，刷新后停在上次那个 tab。
 - 「新建规则」用同一份 **catalog** 动态生成表单：选触发时机后只出现相关字段，换动作同理；shell 规则的**工作目录会预填默认路径**（见下节）。
 - 「试运行」不保存也能执行一次，便于调命令。
 
 界面文案跟随 DSH 的语言（中文 / English）。
+
+> **两种自动化怎么分工**：需要在**某个时刻**让 agent 收到一句话（「12:00 检查一下这批图」）→ 用内置
+> 自动化任务（`schedule_create`）；需要在**发生了某事**之后跑一条确定性命令/HTTP（启动、会话结束、工具失败）
+> → 用本插件。本插件没有「给 agent 发 prompt」的动作，这一半是有意留给内置任务的。
 
 ## 4. 给模型的工具
 
@@ -111,9 +122,14 @@ $DSH_HOME/storages/dsh-automations/
     tickSeconds: 15
     promptEnabled: true
     promptOrder: 62
+    sidebarVisible: true      # false = 只隐藏左侧栏图标，页面/API/工具照常
 ```
 
 `patch` 对 `config` 是整块替换：想改一个键，就把要保留的键一起写上。
+
+`sidebarVisible: false` 只撤回左侧栏那个入口；页面仍然注册（从上次打开的入口可以回到它），
+`/api/dsh-automations/*` 与 `automation_*` 工具都不受影响。客户端启动时会读一次
+`GET /api/dsh-automations/config`；读不到就保留入口（失败开门），不会因为接口一时不通把面板藏掉。
 
 ## 7. 安装
 
@@ -145,7 +161,8 @@ node "<dsh>/lib/bin.js" plugin --profile <profile> add "link:D:\path\to\dsh-auto
 
 ```powershell
 cd dsh-automations
-node test/selftest.mjs     # 模型归一化 / 存储 / 引擎 / 触发器接线，12 项
+node test/selftest.mjs     # 模型归一化 / 存储 / 引擎 / 触发器接线 / 内置任务汇总，18 项
+node test/client-check.mjs # 浏览器半：槽位注册与 sidebarVisible 的注册/撤回，失败开门
 ```
 
 真机验证（本仓库作者的流程）：临时 profile + `--no-open --port 0` 起 Web，用输出的
@@ -156,7 +173,8 @@ node test/selftest.mjs     # 模型归一化 / 存储 / 引擎 / 触发器接线
 ## 10. 已知边界
 
 - 没有「给 agent 发 prompt」的动作：本插件只做确定性动作（命令/HTTP/日志）。
-  需要 agent 参与的定时任务，继续用自带的 `schedule` 工具/面板。
+  需要 agent 参与的定时任务，继续用自带的 `schedule` 工具/面板；它们会出现在本面板的
+  **「定时任务」tab** 里（只读汇总，不是本插件的规则）。
 - 同一时刻的命令串行执行（队列上限 200），避免两条规则同时动同一个文件/端口。
 - 规则由面板或工具修改；直接手改 `rules.json` 需要重启宿主才会读到。
 - `session-end` 在进程退出路径上，动作可能来不及完成。

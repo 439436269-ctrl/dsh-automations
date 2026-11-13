@@ -11,8 +11,9 @@ import { join } from "node:path";
 
 import { createActions } from "../lib/actions.js";
 import { createEngine } from "../lib/engine.js";
-import { buildView } from "../lib/http.js";
+import { buildView, registerRoutes } from "../lib/http.js";
 import { normalizeAction, normalizeRule, normalizeTrigger, RuleError, summarizeTrigger } from "../lib/model.js";
+import { readSchedules, summarizeSchedule } from "../lib/schedule-view.js";
 import { resolveConfig } from "../lib/settings.js";
 import { createStore } from "../lib/store.js";
 import { createTriggerHub } from "../lib/triggers.js";
@@ -180,6 +181,105 @@ await check("panel view exposes the default working directory", () => {
 	assert.equal(view.defaultCwd, homedir());
 	const custom = buildView({ store, engine: { busy: () => 0 }, hub: { bootedAt: "x" }, settings: resolveConfig({ defaultCwd: "D:\\work" }) });
 	assert.equal(custom.defaultCwd, "D:\\work");
+});
+
+await check("resolveConfig keeps sidebarVisible on by default", () => {
+	assert.equal(resolveConfig({}).sidebarVisible, true);
+	assert.equal(resolveConfig({ sidebarVisible: true }).sidebarVisible, true);
+	assert.equal(resolveConfig({ sidebarVisible: false }).sidebarVisible, false);
+});
+
+await check("summarizeSchedule renders every built-in rule kind", () => {
+	const daily = summarizeSchedule({
+		id: "schedule-1",
+		kind: "daily",
+		title: "日报",
+		prompt: "第一行\n第二行",
+		time: "08:30:00.000",
+		timeZone: "Asia/Shanghai",
+		scheduledAt: "2026-11-14T00:30:00.000Z",
+		sessionId: "session-abc",
+		status: "active",
+		lastDelivery: { deliveredAt: "2026-11-13T00:30:00.000Z" },
+	});
+	assert.equal(daily.frequency, "每天 08:30");
+	assert.equal(daily.frequencyEn, "Daily 08:30");
+	assert.equal(daily.nextRunAt, "2026-11-14T00:30:00.000Z");
+	assert.equal(daily.prompt, "第一行 第二行");
+	assert.equal(daily.lastDeliveredAt, "2026-11-13T00:30:00.000Z");
+	assert.equal(daily.timeZone, "Asia/Shanghai");
+
+	assert.equal(summarizeSchedule({ id: "s", kind: "every", everySeconds: 5400, scheduledAt: "x", status: "active" }).frequency, "每 90 分钟");
+	assert.equal(summarizeSchedule({ id: "s", kind: "weekly", weekdays: [1, 3], time: "07:05:00.000", scheduledAt: "x", status: "active" }).frequency, "每周一、三 07:05");
+	assert.equal(summarizeSchedule({ id: "s", kind: "after", afterSeconds: 600, scheduledAt: "x", status: "inactive" }).frequency, "一次性 · 延迟 10 分钟");
+	assert.equal(summarizeSchedule({ id: "s", kind: "cron", expression: "0 6 * * *" }).frequency, "Cron 0 6 * * *");
+	assert.equal(summarizeSchedule({ id: "s", kind: "at", status: "active", scheduledAt: "2026-12-01T00:00:00.000Z" }).frequency, "一次性");
+
+	const inactive = summarizeSchedule({ id: "s", kind: "at", status: "inactive", scheduledAt: "2026-12-01T00:00:00.000Z" });
+	assert.equal(inactive.nextRunAt, "", "an inactive task has no next run");
+	assert.equal(summarizeSchedule(null).title, "", "a malformed record degrades instead of throwing");
+});
+
+await check("readSchedules tolerates a missing service, sorts the catalog and reports failures", async () => {
+	assert.deepEqual(await readSchedules(() => undefined), { available: false, tasks: [] });
+	assert.deepEqual(await readSchedules(() => ({})), { available: false, tasks: [] });
+
+	const read = await readSchedules(() => ({
+		catalog: async () => [
+			{ id: "b", kind: "daily", title: "late", time: "09:00:00.000", scheduledAt: "2026-11-14T01:00:00.000Z", sessionId: "s", status: "active" },
+			{ id: "a", kind: "daily", title: "early", time: "08:00:00.000", scheduledAt: "2026-11-14T00:00:00.000Z", sessionId: "s", status: "active" },
+			{ id: "c", kind: "at", title: "done", scheduledAt: "2026-11-01T00:00:00.000Z", sessionId: "s", status: "inactive" },
+		],
+	}));
+	assert.equal(read.available, true);
+	assert.deepEqual(read.tasks.map((task) => task.id), ["a", "b", "c"], "active first, then the nearest target");
+
+	const failing = await readSchedules(() => ({ catalog: async () => { throw new Error("boom"); } }));
+	assert.equal(failing.available, true);
+	assert.equal(failing.tasks.length, 0);
+	assert.equal(failing.error, "boom");
+});
+
+await check("the panel API merges the built-in schedule catalog and reports the sidebar flag", async () => {
+	const routes = new Map();
+	const ctx = { get: () => ({ fetch: { register: (spec) => { routes.set(spec.path, spec); return () => {}; } } }) };
+	const dir = tempDir();
+	const store = createStore({ dir, maxRuns: 5, log: silentLog });
+	const settings = resolveConfig({});
+	const engine = { busy: () => 0, submit: async () => ({ status: "ok" }) };
+	registerRoutes({
+		ctx,
+		store,
+		engine,
+		hub: { bootedAt: "2026-01-01T00:00:00.000Z" },
+		settings,
+		log: silentLog,
+		getSchedule: () => ({ catalog: async () => [{ id: "schedule-z", kind: "daily", title: "定时", time: "08:00:00.000", scheduledAt: "2026-11-14T00:00:00.000Z", sessionId: "session-x", status: "active" }] }),
+	});
+
+	const stateRoute = routes.get("/api/dsh-automations/state");
+	assert.ok(stateRoute, "the state route is registered");
+	const state = await (await stateRoute.fetch(new Request("http://localhost/api/dsh-automations/state"))).json();
+	assert.equal(state.ok, true);
+	assert.equal(state.value.schedules.available, true);
+	assert.equal(state.value.schedules.tasks[0].title, "定时");
+
+	const configRoute = routes.get("/api/dsh-automations/config");
+	assert.ok(configRoute, "the config route is registered");
+	const config = await (await configRoute.fetch(new Request("http://localhost/api/dsh-automations/config"))).json();
+	assert.equal(config.value.sidebarVisible, true);
+
+	const withoutSchedule = new Map();
+	registerRoutes({
+		ctx: { get: () => ({ fetch: { register: (spec) => { withoutSchedule.set(spec.path, spec); return () => {}; } } }) },
+		store,
+		engine,
+		hub: { bootedAt: "x" },
+		settings,
+		log: silentLog,
+	});
+	const bare = await (await withoutSchedule.get("/api/dsh-automations/state").fetch(new Request("http://localhost/api/dsh-automations/state"))).json();
+	assert.equal(bare.value.schedules.available, false, "no schedule service means an explicit unavailable result");
 });
 
 await check("engine performs an HTTP action", async () => {

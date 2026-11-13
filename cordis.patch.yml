@@ -6,3 +6,4 @@
       config:
         enabled: true
         startupDelayMs: 2000
+        sidebarVisible: true
