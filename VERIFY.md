@@ -4,47 +4,45 @@
 
 ## 0.3.0（未发布）— 真机 UI + 宿主 API
 
-> 临时 profile：复制 `desktop` 层（package.json / cordis.patch.yml / cordis.yml / pnpm-workspace.yaml）
-> + `mklink /J node_modules`，`DSH_HOME` 指到仓库外的临时目录，`dsh verify --no-open --port 0` 真起 Web；
-> 用本机 Chrome 156 + `playwright-core`（`~/.dsh-browser`）无头驱动，跑完已删临时目录。
-> 内置任务用一份 **v1** `schedule.json` 夹具：CLI 自带的 `dsh-schedule` 只认 `version: 1`，桌面版存储是 v2，
-> 直接把真 `schedule.json` 拷进去会 `stored version 2 != expected 1`。
+> 临时 profile：复制 `desktop` 层 + `mklink /J node_modules`，`DSH_HOME` 指到仓库外的临时目录，
+> `dsh verify --no-open --port 0` 真起 Web；本机 Chrome + `playwright-core`（`~/.dsh-browser`）无头驱动；
+> 用后删除临时目录。内置任务用 **v1** `schedule.json` 夹具（CLI 自带的 `dsh-schedule` 只认 v1；
+> 桌面版存储是 v2，直接拷真文件会 `stored version 2 != expected 1`）。
 
-**面板（真实渲染）**
+**单页模式（官方页 `disabled: true` + 本插件 `mergedPage: true`）**
 
-- 侧栏「生命周期自动化」入口存在且可点开；主区标题「生命周期自动化」，三个 tab：`规则 0 / 定时任务 2 / 运行 0`。
-- 统计条五格：`规则总数 0 / 已启用 0 / 今日运行 0 / 最近运行 — / 内置定时任务 2`。
-- 「定时任务」tab 两行，来自内置 `schedule` 服务（不是本插件的规则）：
-  - `验证用日报 · 每天 09:00 · 已开启`，meta `下次 09:00 · 7 小时 41 分后 · 上次投递 16 小时前 · 会话 …erify-0001 · Asia/Shanghai`；
-  - `每 90 分钟探活 · 每 90 分钟 · 未运行`，meta `已停止，不再投递 · 会话 …erify-0001`（整行降透明度）。
-- 浏览器 `consoleErrors` 为空；截图见 `out/`（未入库）。
+- 侧栏只剩 **1** 个入口，`aria-label` 为「自动化任务」；页面标题「自动化任务」。
+- tab：`规则 0 / 定时任务 2 / 运行 0`；统计条 `内置定时任务 2`。
+- 任务行：`验证用日报 · 每天 09:00 · 已开启`、`每 90 分钟探活 · 每 90 分钟 · 未运行`，各带「编辑 / 删除」。
+- **编辑**：把名称改成「改名后的日报」→ 保存后行文本立即变成新名字（走 `schedules/update`，宿主先读 catalog 再 CAS）。
+- **删除**：对第二行点删除（确认框自动接受）→ 行数 2 → 1，页面弹「定时任务已删除」。
+- `consoleErrors` 为空。
 
-**空目录**
+**两入口模式（官方页 `disabled: false` + `mergedPage: false`）**
 
-不放夹具时同一 tab 显示「内置『自动化任务』里还没有任务。在对话里让模型 schedule_create 一条…」，
-统计格 `内置定时任务 0`，tab 徽标 `0`。
+- 侧栏两个入口：`自动化任务`（官方）+ `生命周期自动化`（本插件），名字不重复；
+  本插件页面标题仍是「生命周期自动化」，「定时任务」tab 里同样能改名/改时间/删除。
 
-**侧边栏开关**
+**`sidebarVisible: false`（mergedPage 打开时同测）**
 
-- `--patch` 注入 `sidebarVisible: false` 重启后：`button[aria-label="生命周期自动化"]` 计数 **0**（截图里该行消失，
-  内置「自动化任务」与「插件 / Superagent / 更多」仍在）；`GET /api/dsh-automations/config` 返回
-  `{"ok":true,"value":{"sidebarVisible":false}}`。
-- 默认配置下同一入口计数 1，`/config` 返回 `true`。
+- 只注入 `config: { mergedPage: true, sidebarVisible: false }` 重启后，侧栏里
+  `生命周期自动化` / `自动化任务` 都不出现（`aria-label` 清单里没有）；页面/API/工具照常。
+- `GET /api/dsh-automations/config` 返回 `{"sidebarVisible":false,...}`；默认配置下返回 `true`。
 
 **离线**
 
 ```powershell
-node test/selftest.mjs       # PASS: 18/18 checks
+node test/selftest.mjs       # PASS: 19/19 checks
 node test/client-check.mjs   # PASS: 槽位注册/撤回 + 定时任务行渲染（含失败开门）
 node --check lib/*.js        # 全部通过
 ```
 
-**这次验证的边界**
+**边界**
 
-- 临时组合里 18 个桌面插件因 `@deepseek-ai/*` peer 解析失败未激活（npm CLI 的模块图与桌面 app 不同），
-  但本插件与内置 `schedule` 服务均正常装载 —— 上面 UI 证据不受影响。
-- `--dump-config-schema` 里没有本插件 schema（`schemastery` 在 CLI 布局下解析不到），配置值走代码侧
-  `DEFAULTS` 兜底；`--dump-config` 能看到合成后的 `sidebarVisible: true`。
+- 临时组合里 20 个桌面插件因 `@deepseek-ai/*` peer 解析失败未激活，本插件与内置 `schedule` 服务正常装载；
+  上面证据不受影响。
+- `--dump-config-schema` 里没有本插件 schema（`schemastery` 在 CLI 布局下解析不到），配置值走代码侧 `DEFAULTS`；
+  `--dump-config` 能看到合成后的 `sidebarVisible: true` 与 `ui-schedule: disabled: true`。
 
 ## 发布坐标
 

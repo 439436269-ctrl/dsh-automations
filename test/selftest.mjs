@@ -183,10 +183,12 @@ await check("panel view exposes the default working directory", () => {
 	assert.equal(custom.defaultCwd, "D:\\work");
 });
 
-await check("resolveConfig keeps sidebarVisible on by default", () => {
+await check("resolveConfig keeps sidebarVisible on and mergedPage off by default", () => {
 	assert.equal(resolveConfig({}).sidebarVisible, true);
 	assert.equal(resolveConfig({ sidebarVisible: true }).sidebarVisible, true);
 	assert.equal(resolveConfig({ sidebarVisible: false }).sidebarVisible, false);
+	assert.equal(resolveConfig({}).mergedPage, false);
+	assert.equal(resolveConfig({ mergedPage: true }).mergedPage, true);
 });
 
 await check("summarizeSchedule renders every built-in rule kind", () => {
@@ -268,6 +270,21 @@ await check("the panel API merges the built-in schedule catalog and reports the 
 	assert.ok(configRoute, "the config route is registered");
 	const config = await (await configRoute.fetch(new Request("http://localhost/api/dsh-automations/config"))).json();
 	assert.equal(config.value.sidebarVisible, true);
+	assert.equal(config.value.mergedPage, false, "two-page mode by default");
+	assert.equal(state.value.mergedPage, false, "state carries the page mode for the title");
+
+	const mergedSettings = resolveConfig({ mergedPage: true });
+	const mergedRoutes = new Map();
+	registerRoutes({
+		ctx: { get: () => ({ fetch: { register: (spec) => { mergedRoutes.set(spec.path, spec); return () => {}; } } }) },
+		store,
+		engine,
+		hub: { bootedAt: "x" },
+		settings: mergedSettings,
+		log: silentLog,
+	});
+	const mergedConfig = await (await mergedRoutes.get("/api/dsh-automations/config").fetch(new Request("http://localhost/api/dsh-automations/config"))).json();
+	assert.equal(mergedConfig.value.mergedPage, true);
 
 	const withoutSchedule = new Map();
 	registerRoutes({
@@ -280,6 +297,58 @@ await check("the panel API merges the built-in schedule catalog and reports the 
 	});
 	const bare = await (await withoutSchedule.get("/api/dsh-automations/state").fetch(new Request("http://localhost/api/dsh-automations/state"))).json();
 	assert.equal(bare.value.schedules.available, false, "no schedule service means an explicit unavailable result");
+});
+
+await check("the panel API retimes and deletes built-in tasks through the schedule service", async () => {
+	const calls = [];
+	const service = {
+		catalog: async () => [{ id: "schedule-x", kind: "daily", title: "t", prompt: "p", time: "08:00:00.000", timeZone: "Asia/Shanghai", scheduledAt: "2026-11-24T00:00:00.000Z", sessionId: "session-y", status: "active" }],
+		update: async (request) => {
+			calls.push({ kind: "update", request });
+			return { id: request.id, updated: true, record: { ...request.expected } };
+		},
+		delete: async (request) => {
+			calls.push({ kind: "delete", request });
+			return { id: request.id, deleted: true };
+		},
+	};
+	const routes = new Map();
+	const ctx = { get: () => ({ fetch: { register: (spec) => { routes.set(spec.path, spec); return () => {}; } } }) };
+	registerRoutes({
+		ctx,
+		store: createStore({ dir: tempDir(), maxRuns: 5, log: silentLog }),
+		engine: { busy: () => 0 },
+		hub: { bootedAt: "x" },
+		settings: resolveConfig({}),
+		log: silentLog,
+		getSchedule: () => service,
+	});
+
+	const updateRoute = routes.get("/api/dsh-automations/schedules/update");
+	const update = await (await updateRoute.fetch(new Request("http://localhost/api/dsh-automations/schedules/update", {
+		method: "POST",
+		body: JSON.stringify({
+			id: "schedule-x",
+			sessionId: "session-y",
+			title: "renamed",
+			change: { kind: "daily", daily: { time: "09:30:00", time_zone: "Asia/Shanghai" } },
+		}),
+	}))).json();
+	assert.equal(update.ok, true);
+	assert.equal(update.value.result.updated, true);
+	const sent = calls.find((call) => call.kind === "update").request;
+	assert.equal(sent.expected.id, "schedule-x");
+	assert.equal(sent.expected.sessionId, undefined, "the compare-and-update record carries no catalog extras");
+	assert.equal(sent.title, "renamed");
+	assert.deepEqual(sent.change, { kind: "daily", daily: { time: "09:30:00", time_zone: "Asia/Shanghai" } });
+
+	const deleteRoute = routes.get("/api/dsh-automations/schedules/delete");
+	const removed = await (await deleteRoute.fetch(new Request("http://localhost/api/dsh-automations/schedules/delete", {
+		method: "POST",
+		body: JSON.stringify({ id: "schedule-x", sessionId: "session-y" }),
+	}))).json();
+	assert.equal(removed.ok, true);
+	assert.equal(removed.value.result.deleted, true);
 });
 
 await check("engine performs an HTTP action", async () => {
