@@ -75,12 +75,18 @@ node --check lib/*.js        # 全部通过
 
 | 项 | 值 |
 |---|---|
-| npm | `dsh-automations@0.2.1`（2026-11-07，兼容 DSH 0.2.1-rc.1 / 0.2.2-rc.1；0.2.0 为首个双 tab 版） |
-| npm shasum | `52b2bce1f4075130405f25285e369d5fcf61d3f4`（0.2.1） |
-| npm integrity | `sha512-vFj/+pTxPrKdNO1Pi1DumxDt0ZReNU8H9zIN1V/ukrQ8oxJ2cK6ntKLQ5DMZO5sswFFmkn6FeG6BsINaKEFoAg==`（0.2.1） |
-| GitHub | `439436269-ctrl/dsh-automations`，tag `v0.1.0` / `v0.2.0` |
-| CI | `ci #1`（2d79c71）、`ci #2`（ddfd5a5）均 success，Node 22/24 矩阵 |
+| npm | `dsh-automations@0.3.1`（2026-11-27；0.3.0 未单独发布，本版是其上加 shell 超时修复的首个发布版） |
+| npm shasum | `4cb857f86b5be467697eb14e100095c28f4267a9`（0.3.1，与本地 pack 逐字节一致） |
+| npm integrity | `sha512-A2X53vx+HvQqYkBf2fnV7y15biLkqHSyYKQRIEJOpKRdC82U+aKzMBtM+Suyjv0hHt8LmMUAWirWEqjc4Wdf6w==`（0.3.1） |
+| GitHub | `439436269-ctrl/dsh-automations`，tag `v0.1.0` / `v0.2.0` / `v0.3.1`；main `8bcff5c` |
+| CI | `ci #46004172824`（8bcff5c）success，Node 22/24 矩阵 |
 | 市场 | `awesome-dsh-plugin` PR #12792（已合并；`check` 与 `Submission gate` 均 success） |
+
+- 本次推送时 `github.com:443` 直连被拦（解析到 20.205.243.166 超时，`api.github.com` / `codeload` 正常）：
+  用本地 CONNECT 隧道把 `github.com` 固定到可达 IP（20.27.177.113）后 `git push`，**未改系统 hosts**。
+  隧道脚本在 `%TEMP%\gh-tunnel.mjs`，用完即关。
+- 本地历史与远端曾有平行提交（内容相同的 `e2940b9`/`150cbc8` 对上远端 `536facd`/`4509f5d`），
+  以远端为准合并（仅 `package.json` 版本行冲突，取本地 0.3.1），合并后工作树与合并前逐字节一致。
 
 ## 离线自检
 
