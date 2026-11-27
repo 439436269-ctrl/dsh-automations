@@ -2,6 +2,33 @@
 
 > 只记录实测过的证据；没测过的不写。
 
+## 0.3.1 — shell 超时上限可配置
+
+**离线（2026-11-27，本机 Node v24.22.1）**
+
+```powershell
+node test/selftest.mjs       # PASS: 24/24 checks
+node test/client-check.mjs   # PASS: 槽位注册/撤回 + 定时任务行渲染
+node --check lib/*.js        # 全部通过
+```
+
+新增断言（都走真实代码路径，不是恒等式）：
+
+- `normalizeAction`：`timeoutMs: 5_400_000` 原样保留（不再被夹到 600000）；传 `maxShellTimeoutMs: 600_000` 时夹到 600000；`99_999_999` 夹到绝对上限 86400000；未指定时仍是 60000；http 动作不受影响（仍 300000）。
+- `resolveConfig`：默认 3600000；显式 7200000 生效；`999999999` 夹到 86400000；`0` / `"abc"` 回退默认。
+- 存储往返：`maxShellTimeoutMs: 7_200_000` 下写入 5_400_000，重载后仍 5_400_000；把配置收紧到 600_000 后同一份 `rules.json` 加载结果为 600000。
+- `automation_save`：请求 5_400_000、上限 3_600_000 时落盘 3600000 且输出 `note` 指名 `maxShellTimeoutMs`；上限 7_200_000 时落盘 5_400_000 且无 `note`。
+- 面板 payload（`buildView`）：shell `timeoutMs` 字段的 `max` = 配置值（7200000），http 仍为 300000。
+- 超时运行记录的 `error` 含阈值与 `maxShellTimeoutMs`（用 1.2s 超时 + 30s 睡眠命令实测）。
+
+**未做（不写进结论）**
+
+- 宿主级 `--dump-config` / `Config` schema 实测：`dsh --profile desktop --dump-config` 被 Electron 独占拒绝
+  （`profile "desktop" is managed exclusively by the Electron application`），而 `schemastery` 只在 app.asar 里，
+  CLI 侧解析不到。新增的 `maxShellTimeoutMs` 走代码侧 `DEFAULTS`/`resolveConfig`，schema 缺失时按既有设计回退，行为不受影响。
+- 真机等满 >10 分钟的长任务：代价过高，用上表「上限 600000 / 7200000 两档夹取 + 保留」等效覆盖同一分支。
+- 面板界面截图：本次只改 catalog payload 数值，未起临时 profile 重跑 Playwright。
+
 ## 0.3.0（未发布）— 真机 UI + 宿主 API
 
 > 临时 profile：复制 `desktop` 层 + `mklink /J node_modules`，`DSH_HOME` 指到仓库外的临时目录，

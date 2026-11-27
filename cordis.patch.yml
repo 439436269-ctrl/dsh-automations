@@ -7,3 +7,4 @@
         enabled: true
         startupDelayMs: 2000
         sidebarVisible: true
+        maxShellTimeoutMs: 3600000

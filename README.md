@@ -67,7 +67,7 @@
 
 | 类型 | 做什么 | 说明 |
 |---|---|---|
-| `shell` | 起一个**非交互**子进程 | `command`、`cwd`、`shell`（`auto`/`powershell`/`cmd`/`bash`）、`timeoutMs`。捕获 stdout+stderr 尾部与退出码；超时会杀掉整个进程树。**`cwd` 留空 = `defaultCwd`（默认用户主目录）** |
+| `shell` | 起一个**非交互**子进程 | `command`、`cwd`、`shell`（`auto`/`powershell`/`cmd`/`bash`）、`timeoutMs`。捕获 stdout+stderr 尾部与退出码；超时会杀掉整个进程树。**`timeoutMs` 上限由配置 `maxShellTimeoutMs` 决定（默认 1 小时，绝对上限 24 小时）**，长扫描把该配置调大即可。**`cwd` 留空 = `defaultCwd`（默认用户主目录）** |
 | `http` | 发一个 HTTP 请求 | `url`、`method`、`headers`（JSON 对象字符串）、`body`、`timeoutMs`。适合 webhook、飞书机器人、本地探活 |
 | `log` | 只写一条运行记录 | 无副作用，用来验证「时机到底有没有命中」 |
 
@@ -142,6 +142,7 @@ $DSH_HOME/storages/dsh-automations/
     maxRunHistory: 200
     maxOutputChars: 8000
     defaultTimeoutMs: 120000
+    maxShellTimeoutMs: 3600000  # 单条 shell 命令最长运行时间；长任务扫描调大（绝对上限 86400000）
     defaultCwd: ""            # shell 规则的默认工作目录；空 = 用户主目录
     startupDelayMs: 2000
     tickSeconds: 15
@@ -152,6 +153,10 @@ $DSH_HOME/storages/dsh-automations/
 ```
 
 `patch` 对 `config` 是整块替换：想改一个键，就把要保留的键一起写上。
+
+> **长任务**：单条 shell 命令默认最长 1 小时（`maxShellTimeoutMs`，绝对上限 24 小时）。几十分钟的全盘扫描
+> 把该键调到例如 `7200000` 即可；规则里的 `timeoutMs` 上限随之放宽，面板输入框的上限也会跟着变。
+> 旧规则保存时被旧上限夹过的值不会自动变大，需要在面板重新保存一次。超时的运行记录会写明当前上限与对应的配置键。
 
 `sidebarVisible: false` 只撤回左侧栏那个入口；页面仍然注册（从上次打开的入口可以回到它），
 `/api/dsh-automations/*` 与 `automation_*` 工具都不受影响。客户端启动时会读一次

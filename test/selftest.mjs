@@ -14,8 +14,9 @@ import { createEngine } from "../lib/engine.js";
 import { buildView, registerRoutes } from "../lib/http.js";
 import { normalizeAction, normalizeRule, normalizeTrigger, RuleError, summarizeTrigger } from "../lib/model.js";
 import { readSchedules, summarizeSchedule } from "../lib/schedule-view.js";
-import { resolveConfig } from "../lib/settings.js";
+import { resolveConfig, MAX_SHELL_TIMEOUT_MS } from "../lib/settings.js";
 import { createStore } from "../lib/store.js";
+import { createToolSpecs } from "../lib/tools.js";
 import { createTriggerHub } from "../lib/triggers.js";
 
 const silentLog = { warn: () => {} };
@@ -74,6 +75,23 @@ await check("normalizeAction enforces required command/url and JSON headers", ()
 	assert.equal(action.timeoutMs, 30000);
 });
 
+await check("shell timeouts survive past ten minutes and honour the configured cap", () => {
+	const long = normalizeAction({ type: "shell", command: "scan", timeoutMs: 5_400_000 });
+	assert.equal(long.timeoutMs, 5_400_000, "90 minutes must not be clamped to 10 minutes");
+	assert.equal(normalizeAction({ type: "shell", command: "scan", timeoutMs: 5_400_000 }, { maxShellTimeoutMs: 600_000 }).timeoutMs, 600_000);
+	assert.equal(normalizeAction({ type: "shell", command: "scan", timeoutMs: 99_999_999 }).timeoutMs, MAX_SHELL_TIMEOUT_MS);
+	assert.equal(normalizeAction({ type: "shell", command: "scan" }).timeoutMs, 60_000, "the per-rule default stays one minute");
+	assert.equal(normalizeAction({ type: "http", url: "https://x.test" }).timeoutMs, 30_000, "the cap only applies to shell");
+});
+
+await check("resolveConfig bounds maxShellTimeoutMs", () => {
+	assert.equal(resolveConfig({}).maxShellTimeoutMs, 3_600_000);
+	assert.equal(resolveConfig({ maxShellTimeoutMs: 7_200_000 }).maxShellTimeoutMs, 7_200_000);
+	assert.equal(resolveConfig({ maxShellTimeoutMs: 999_999_999 }).maxShellTimeoutMs, MAX_SHELL_TIMEOUT_MS);
+	assert.equal(resolveConfig({ maxShellTimeoutMs: 0 }).maxShellTimeoutMs, 3_600_000);
+	assert.equal(resolveConfig({ maxShellTimeoutMs: "abc" }).maxShellTimeoutMs, 3_600_000);
+});
+
 await check("normalizeRule keeps identity, timestamps and defaults", () => {
 	const first = normalizeRule({ name: "  测试  ", trigger: { type: "startup" }, action: { type: "log", message: "hi" } });
 	assert.equal(first.name, "测试");
@@ -110,6 +128,20 @@ await check("store round-trips rules and runs", () => {
 	assert.equal(reloaded.remove(rule.id), true);
 	assert.equal(reloaded.list().length, 0);
 	reloaded.flush();
+});
+
+await check("store keeps a long shell timeout across a reload and re-clamps on a tighter cap", () => {
+	const dir = tempDir();
+	const store = createStore({ dir, maxRuns: 5, maxShellTimeoutMs: 7_200_000, log: silentLog });
+	store.upsert({ name: "scan", trigger: { type: "manual" }, action: { type: "shell", command: "node scan.mjs", timeoutMs: 5_400_000 } });
+	store.flush();
+	assert.equal(store.list()[0].action.timeoutMs, 5_400_000);
+
+	const reloaded = createStore({ dir, maxRuns: 5, maxShellTimeoutMs: 7_200_000, log: silentLog });
+	assert.equal(reloaded.list()[0].action.timeoutMs, 5_400_000, "a reload must not shave the stored timeout");
+
+	const tightened = createStore({ dir, maxRuns: 5, maxShellTimeoutMs: 600_000, log: silentLog });
+	assert.equal(tightened.list()[0].action.timeoutMs, 600_000, "a lower configured cap still wins");
 });
 
 await check("store tolerates a corrupt file instead of throwing", () => {
@@ -160,6 +192,8 @@ await check("engine times out a hanging command", async () => {
 	});
 	const run = await engine.submit(rule, { kind: "manual" }, { force: true });
 	assert.equal(run.status, "timeout", `expected timeout, got ${run.status}: ${run.error ?? ""}`);
+	assert.match(run.error ?? "", /maxShellTimeoutMs/, "the failure must name the knob that raises the cap");
+	assert.match(run.error ?? "", /1200ms/);
 });
 
 await check("shell defaults to the user home when cwd is empty", async () => {
@@ -181,6 +215,31 @@ await check("panel view exposes the default working directory", () => {
 	assert.equal(view.defaultCwd, homedir());
 	const custom = buildView({ store, engine: { busy: () => 0 }, hub: { bootedAt: "x" }, settings: resolveConfig({ defaultCwd: "D:\\work" }) });
 	assert.equal(custom.defaultCwd, "D:\\work");
+});
+
+await check("panel catalog advertises the effective shell timeout cap", () => {
+	const store = { dir: "x", list: () => [], listRuns: () => [] };
+	const view = buildView({ store, engine: { busy: () => 0 }, hub: { bootedAt: "x" }, settings: resolveConfig({ maxShellTimeoutMs: 7_200_000 }) });
+	const shell = view.catalog.actions.find((action) => action.type === "shell");
+	const field = shell.fields.find((entry) => entry.key === "timeoutMs");
+	assert.equal(field.max, 7_200_000, "the form input must stop at the configured cap");
+	assert.equal(field.default, 60_000);
+	const http = view.catalog.actions.find((action) => action.type === "http");
+	assert.equal(http.fields.find((entry) => entry.key === "timeoutMs").max, 300_000, "http keeps its own ceiling");
+});
+
+await check("automation_save reports a clamped shell timeout instead of hiding it", () => {
+	const tight = createStore({ dir: tempDir(), maxRuns: 5, maxShellTimeoutMs: 3_600_000, log: silentLog });
+	const saveTight = createToolSpecs({ store: tight, engine: { busy: () => 0 } }).find((spec) => spec.name === "automation_save");
+	const clamped = saveTight.execute({ name: "scan", triggerType: "daily", trigger: { time: "12:00" }, actionType: "shell", action: { command: "node scan.mjs", timeoutMs: 5_400_000 } });
+	assert.equal(tight.get(clamped.rule.id).action.timeoutMs, 3_600_000);
+	assert.match(clamped.note ?? "", /maxShellTimeoutMs/);
+
+	const wide = createStore({ dir: tempDir(), maxRuns: 5, maxShellTimeoutMs: 7_200_000, log: silentLog });
+	const saveWide = createToolSpecs({ store: wide, engine: { busy: () => 0 } }).find((spec) => spec.name === "automation_save");
+	const kept = saveWide.execute({ name: "scan", triggerType: "daily", trigger: { time: "12:00" }, actionType: "shell", action: { command: "node scan.mjs", timeoutMs: 5_400_000 } });
+	assert.equal(wide.get(kept.rule.id).action.timeoutMs, 5_400_000);
+	assert.equal(kept.note, undefined, "no note when the requested timeout fits");
 });
 
 await check("resolveConfig keeps sidebarVisible on and mergedPage off by default", () => {
