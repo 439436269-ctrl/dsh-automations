@@ -1,7 +1,7 @@
 {
   "name": "dsh-automations",
-  "version": "0.3.3",
-  "description": "[DSH 0.3.0-rc.3 ✓] Lifecycle and event driven automations for DeepSeek Harness: run a command, an HTTP request or a log entry when DSH boots, a session starts, ends or goes idle, a message arrives, a tool finishes, or on a daily/interval schedule.",
+  "version": "0.3.4",
+  "description": "[DSH 0.4.0-alpha.1 ✓] Lifecycle and event driven automations for DeepSeek Harness: run a command, an HTTP request or a log entry when DSH boots, a session starts, ends or goes idle, a message arrives, a tool finishes, or on a daily/interval schedule.",
   "type": "module",
   "license": "MIT",
   "author": "439436269-ctrl",
@@ -41,12 +41,13 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": "^0.2.0-rc.2 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.2 || ^0.4.0-alpha.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-system-prompt": "^0.2.0-rc.2 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.2",
-    "@deepseek-ai/dsh-tools": "^0.2.0-rc.2 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.2"
+    "@deepseek-ai/cordis": "^4.0.1 || ^4.2.2-alpha.3",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.0-rc.2 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.2 || ^0.4.0-alpha.1",
+    "@deepseek-ai/dsh-tools": "^0.2.0-rc.2 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.2 || ^0.4.0-alpha.1"
   },
   "dsh": {
     "bundle": {
@@ -66,7 +67,8 @@
         "0.2.1-rc.2": "compatible",
         "0.2.2-rc.1": "compatible",
         "0.3.0-rc.2": "compatible",
-        "0.3.0-rc.3": "compatible"
+        "0.3.0-rc.3": "compatible",
+        "0.4.0-alpha.1": "compatible"
       }
     }
   },
